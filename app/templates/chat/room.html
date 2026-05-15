@@ -1,0 +1,330 @@
+{% extends "base.html" %}
+
+{% block title %}{{ room.name }} - Chat{% endblock %}
+
+{% block content %}
+<div class="row">
+    
+    <!-- Chat Area -->
+    <div class="col-md-9">
+        
+        <div class="card">
+
+            <!-- Chat Header -->
+            <div class="chat-header d-flex justify-content-between align-items-center">
+                <h4 class="mb-0">
+                    <i class="fas fa-hashtag"></i> {{ room.name }}
+                </h4>
+
+                <a href="{{ url_for('chat.index') }}" 
+                   class="btn btn-sm btn-light">
+                    <i class="fas fa-arrow-left"></i> Back
+                </a>
+            </div>
+
+            <!-- Messages -->
+            <div class="card-body p-0">
+
+                <div id="messages-container"
+                     style="height: 500px; overflow-y: auto; padding: 15px; background: #ece5dd;">
+
+                    {% for message in messages %}
+
+                    <div class="message-box 
+                    {% if message.author.id == current_user.id %}
+                        my-message
+                    {% else %}
+                        other-message
+                    {% endif %}
+                    ">
+
+                        <div class="message-username">
+                            {{ message.author.username }}
+                        </div>
+
+                        <div class="message-content">
+                            {{ message.content }}
+                        </div>
+
+                        <div class="message-time">
+                            {{ message.timestamp.strftime('%I:%M %p') }}
+                        </div>
+
+                    </div>
+
+                    {% endfor %}
+
+                </div>
+
+                <!-- Typing Indicator -->
+                <div id="typing-indicator"
+                     class="p-2 border-top"
+                     style="display:none;">
+
+                    <small class="text-muted">
+                        <i class="fas fa-pencil-alt"></i>
+                        <span id="typing-users"></span> is typing...
+                    </small>
+
+                </div>
+
+                <!-- Message Input -->
+                <div class="p-3 border-top bg-white">
+
+                    <form id="message-form" class="d-flex">
+
+                        <input type="text"
+                               id="message-input"
+                               class="form-control me-2 chat-input"
+                               placeholder="Type your message..."
+                               autocomplete="off"
+                               required>
+
+                        <button type="submit"
+                                class="btn btn-success send-btn">
+
+                            <i class="fas fa-paper-plane"></i>
+
+                        </button>
+
+                    </form>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Sidebar -->
+    <div class="col-md-3">
+
+        <div class="card">
+
+            <div class="card-header">
+                <h6 class="mb-0">Room Info</h6>
+            </div>
+
+            <div class="card-body">
+
+                <p class="small">
+                    {{ room.description or "No description available" }}
+                </p>
+
+                <hr>
+
+                <h6>Online Users</h6>
+
+                <div id="room-users-list">
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+
+<script>
+
+    const roomId = {{ room.id }};
+    const currentUser = "{{ current_user.username }}";
+    const currentUserId = {{ current_user.id }};
+
+    // Connect SocketIO
+    const socket = io();
+
+    // Join Room
+    socket.emit('join_room', {
+        room_id: roomId
+    });
+
+    // Scroll Bottom
+    function scrollToBottom() {
+
+        const container = document.getElementById('messages-container');
+
+        container.scrollTop = container.scrollHeight;
+    }
+
+    // Time Format
+    function formatTimestamp(timestamp) {
+
+        const date = new Date(timestamp);
+
+        return date.toLocaleTimeString('en-US', {
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    }
+
+    // Add Message
+    function addMessage(data) {
+
+        const messagesContainer =
+            document.getElementById('messages-container');
+
+        const messageDiv = document.createElement('div');
+
+        const isOwnMessage =
+            data.user_id === currentUserId;
+
+        messageDiv.className = `message-box ${
+            isOwnMessage ? 'my-message' : 'other-message'
+        }`;
+
+        messageDiv.innerHTML = `
+
+            <div class="message-username">
+                ${data.username}
+            </div>
+
+            <div class="message-content">
+                ${data.content}
+            </div>
+
+            <div class="message-time">
+                ${formatTimestamp(data.timestamp)}
+            </div>
+
+        `;
+
+        messagesContainer.appendChild(messageDiv);
+
+        scrollToBottom();
+    }
+
+    // Send Message
+    document.getElementById('message-form')
+    .addEventListener('submit', function(e) {
+
+        e.preventDefault();
+
+        const messageInput =
+            document.getElementById('message-input');
+
+        const content = messageInput.value.trim();
+
+        if (content) {
+
+            socket.emit('send_message', {
+                room_id: roomId,
+                content: content
+            });
+
+            messageInput.value = '';
+        }
+
+    });
+
+    // Typing Indicator
+    let typingTimer;
+
+    const messageInput =
+        document.getElementById('message-input');
+
+    messageInput.addEventListener('input', function() {
+
+        socket.emit('typing_start', {
+            room_id: roomId
+        });
+
+        clearTimeout(typingTimer);
+
+        typingTimer = setTimeout(() => {
+
+            socket.emit('typing_stop', {
+                room_id: roomId
+            });
+
+        }, 1000);
+
+    });
+
+    // New Message
+    socket.on('new_message', function(data) {
+
+        addMessage(data);
+
+    });
+
+    // User Joined
+    socket.on('user_joined', function(data) {
+
+        const messagesContainer =
+            document.getElementById('messages-container');
+
+        const joinDiv = document.createElement('div');
+
+        joinDiv.className =
+            'text-center text-muted small my-2';
+
+        joinDiv.textContent =
+            `🎉 ${data.username} joined the room`;
+
+        messagesContainer.appendChild(joinDiv);
+
+        scrollToBottom();
+
+    });
+
+    // User Left
+    socket.on('user_left', function(data) {
+
+        const messagesContainer =
+            document.getElementById('messages-container');
+
+        const leaveDiv = document.createElement('div');
+
+        leaveDiv.className =
+            'text-center text-muted small my-2';
+
+        leaveDiv.textContent =
+            `👋 ${data.username} left the room`;
+
+        messagesContainer.appendChild(leaveDiv);
+
+        scrollToBottom();
+
+    });
+
+    // Typing
+    socket.on('user_typing', function(data) {
+
+        const typingIndicator =
+            document.getElementById('typing-indicator');
+
+        const typingUsers =
+            document.getElementById('typing-users');
+
+        typingUsers.textContent = data.username;
+
+        typingIndicator.style.display = 'block';
+
+    });
+
+    // Stop Typing
+    socket.on('typing_stopped', function(data) {
+
+        const typingIndicator =
+            document.getElementById('typing-indicator');
+
+        typingIndicator.style.display = 'none';
+
+    });
+
+    // Initial Scroll
+    scrollToBottom();
+
+    // Focus Input
+    document.getElementById('message-input').focus();
+
+</script>
+
+{% endblock %}
